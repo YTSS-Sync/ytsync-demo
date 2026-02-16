@@ -9,6 +9,24 @@ import 'package:ytsync/main.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+Future<bool> isSignupEnabled() async {
+  try {
+    final doc = await FirebaseFirestore.instance
+        .collection('sign_in_control')
+        .doc('signup_status')
+        .get();
+
+    if (doc.exists && doc.data()?['enabled'] != null) {
+      return doc.data()!['enabled'] as bool;
+    } else {
+      return false; // default to false if no data
+    }
+  } catch (e) {
+    print('Error fetching signup status: $e');
+    return false;
+  }
+}
+
 final FirebaseAuth _auth = FirebaseAuth.instance;
 
 class LogInPage extends StatefulWidget {
@@ -402,6 +420,12 @@ class LogInPageState extends State<LogInPage> {
   Future<void> _handleLoginSignup() async {
     if (!loginPage) {
       final username = _nameText.text.trim();
+
+      bool signupEnabled = await isSignupEnabled();
+      if (!signupEnabled) {
+        showSnackBar(context, "Sign up is currently disabled.");
+        return;
+      }
 
       if (username.isEmpty) {
         showSnackBar(context, "Please fill in your username.");

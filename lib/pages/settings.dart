@@ -886,7 +886,48 @@ class SettingsPageState extends State<SettingsPage> {
 
                                           if (doc.exists) {
                                             final data = doc.data() as Map<String, dynamic>;
-                                            _availableClassesByLevel[level] = data.keys.toList();
+
+                                            final classList = data.keys.toList();
+
+                                            classList.sort((a, b) {
+                                              final aLower = a.toLowerCase();
+                                              final bLower = b.toLowerCase();
+
+                                              final aIsSecondary = aLower.startsWith("secondary");
+                                              final bIsSecondary = bLower.startsWith("secondary");
+
+                                              if (aIsSecondary && !bIsSecondary) return -1;
+                                              if (!aIsSecondary && bIsSecondary) return 1;
+
+                                              final regex = RegExp(r'(\d+)|([a-zA-Z]+)');
+                                              final aParts =
+                                                  regex.allMatches(aLower).map((m) => m.group(0)!).toList();
+                                              final bParts =
+                                                  regex.allMatches(bLower).map((m) => m.group(0)!).toList();
+
+                                              for (int i = 0; i < aParts.length && i < bParts.length; i++) {
+                                                final aPart = aParts[i];
+                                                final bPart = bParts[i];
+
+                                                final aNum = int.tryParse(aPart);
+                                                final bNum = int.tryParse(bPart);
+
+                                                if (aNum != null && bNum != null) {
+                                                  if (aNum != bNum) return aNum.compareTo(bNum);
+                                                } else if (aNum != null) {
+                                                  return -1;
+                                                } else if (bNum != null) {
+                                                  return 1;
+                                                } else {
+                                                  final cmp = aPart.compareTo(bPart);
+                                                  if (cmp != 0) return cmp;
+                                                }
+                                              }
+
+                                              return aParts.length.compareTo(bParts.length);
+                                            });
+
+                                            _availableClassesByLevel[level] = classList;
                                           } else {
                                             _availableClassesByLevel[level] = [];
                                           }
