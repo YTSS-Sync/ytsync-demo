@@ -1,4 +1,4 @@
- import 'dart:collection';
+import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:ytsync/network.dart';
 import 'package:ytsync/pages/homepage_widget.dart';
@@ -8,6 +8,8 @@ import 'announcement.dart';
 import '../util.dart';
 import '../main.dart';
 import 'package:firebase_auth/firebase_auth.dart'; 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:async';
 
 final FirebaseAuth _auth = FirebaseAuth.instance;
 bool _hoverRefresh = false;
@@ -17,10 +19,13 @@ class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
   @override
-  HomePageState createState() => HomePageState();
-}
+    HomePageState createState() => HomePageState();
+  }
 class HomePageState extends State<HomePage> {
-  late List<AnnouncementData> announcements;
+  List<AnnouncementData> announcements = [];
+
+  late StreamSubscription _announcementSub;
+
   List<String> selectedClasses = [];
   List<String> availableClasses = [];
   HashMap<String, String> displayClasses = HashMap<String, String>();
@@ -30,13 +35,31 @@ class HomePageState extends State<HomePage> {
   bool showPersonal = true;
   bool showPublic = true;
 
-  HomePageState() {
-    homepageInit();
+  @override
+  void initState() {
+    super.initState();
+
+    homepageInit(); // keep your local setup
+    listenToAnnouncements(); // 🔥 AUTO REFRESH HERE
+  }
+
+  @override
+  void dispose() {
+    _announcementSub.cancel(); // 🔥 CLEAN UP LISTENER
+    super.dispose();
+  }
+
+  bool isTeacher(Map<String, dynamic> userDoc) {
+    // If the "teacher" field exists and is not empty, they're a teacher
+    return userDoc.containsKey("teacher") && userDoc["teacher"].toString().isNotEmpty;
   }
 
   void homepageInit() {
-    announcements = receiveAnnouncementFromServer() ?? [];
-    announcements.sort(AnnouncementData.sortFunction);
+    announcements.clear();
+    selectedClasses.clear();
+    availableClasses.clear();
+    displayClasses.clear();
+    announcements.clear();
 
     var classes = receiveClassesFromServer();
     for (var entry in classes) {
@@ -71,10 +94,35 @@ class HomePageState extends State<HomePage> {
     });
   }
 
+  void listenToAnnouncements() {
+        _announcementSub = FirebaseFirestore.instance
+        .collection("announcements")
+        .snapshots()
+        .listen((snapshot) {
+      List<AnnouncementData> updatedList = snapshot.docs.map((doc) {
+        var content = doc.data();
+        return AnnouncementData(
+          content["title"],
+          content["class"],
+          content["due"] != null ? (content["due"] as Timestamp).toDate() : null,
+          content["publish"] != null ? (content["publish"] as Timestamp).toDate() : null,
+          content["desc"],
+          content["authorUUID"],
+          true,
+        );
+      }).toList();
+
+      setState(() {
+        announcements = updatedList;
+        announcements.sort(AnnouncementData.sortFunction);
+      });
+    });
+  }
+
   Future<bool> addAnnouncement(
     String title,
     String clazz,
-    DateTime due,
+    DateTime? due,
     DateTime? publish,
     String description,
     String uuid,
@@ -92,18 +140,29 @@ class HomePageState extends State<HomePage> {
 
     if (!await sendAnnouncementToServer(data, isPublic)) return false;
 
-    setState(() {
-      announcements.add(data);
-      announcements.sort(AnnouncementData.sortFunction);
-    });
-
     return true;
   }
 
-  void removeAnnouncement(AnnouncementData data) {
-    setState(() {
-      announcements.remove(data);
-    });
+  void removeAnnouncement(AnnouncementData data) async {
+    // Step 3a: Get current user info from Firebase
+    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final userData = doc.data() ?? {};
+
+    // Step 3b: Check if they are a teacher
+    final isTeacher = (userData['teacher'] ?? "") != "";
+
+    // Step 3c: Only allow delete if teacher OR the author of announcement
+    if (isTeacher || data.getAuthorUUID() == uid) {
+      setState(() {
+        announcements.remove(data);
+      });
+
+      // Also remove from server/database
+      await deleteAnnouncementFromServer(data); 
+    } else {
+      showSnackBar(context, "You don't have permission to delete this announcement.");
+    }
   }
 
 MaterialPageRoute getSettingsPageMaterial() {
@@ -365,14 +424,14 @@ showDialog(
     }
 
     refreshFunc() async {
-      selectedClasses.clear();
-      availableClasses.clear();
-      displayClasses.clear();
-      announcements.clear();
-
       await firebaseInit(false);
 
       setState(() {
+        selectedClasses.clear();
+        availableClasses.clear();
+        displayClasses.clear();
+        announcements.clear();
+
         homepageInit();
         showSnackBar(context, "Refreshed Page.");
       });
@@ -485,57 +544,57 @@ showDialog(
                     ),
 
                     // RIGHT: Refresh Button
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: MouseRegion(
-                          onEnter: (_) => setState(() => _hoverRefresh = true),
-                          onExit: (_) => setState(() => _hoverRefresh = false),
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            onTap: refreshFunc,
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: isPhone ? 6 : 8,
-                                vertical: isPhone ? 2 : 4,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: _hoverRefresh ? color1 : Colors.transparent,
-                                  width: 2,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.refresh_outlined,
-                                    size: isPhone ? 26 : 28,
-                                    color: appState.selectedTheme == 'dark'
-                                        ? Colors.white
-                                        : Colors.black87,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    "Refresh",
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontFamily: "montserrat",
-                                      fontSize: isPhone ? 13 : 16,
-                                      color: appState.selectedTheme == 'dark'
-                                          ? Colors.white
-                                          : Colors.black87,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    //Expanded(
+                      //child: Align(
+                        //alignment: Alignment.centerRight,
+                        //child: MouseRegion(
+                          //onEnter: (_) => setState(() => _hoverRefresh = true),
+                          //onExit: (_) => setState(() => _hoverRefresh = false),
+                          //cursor: SystemMouseCursors.click,
+                          //child: GestureDetector(
+                            //onTap: refreshFunc,
+                            //child: AnimatedContainer(
+                              //duration: const Duration(milliseconds: 200),
+                              //padding: EdgeInsets.symmetric(
+                                //horizontal: isPhone ? 6 : 8,
+                                //vertical: isPhone ? 2 : 4,
+                              //),
+                              //decoration: BoxDecoration(
+                                //borderRadius: BorderRadius.circular(12),
+                                //border: Border.all(
+                                  //color: _hoverRefresh ? color1 : Colors.transparent,
+                                  //width: 2,
+                                //),
+                              //),
+                              //child: Row(
+                                //mainAxisSize: MainAxisSize.min,
+                                //children: [
+                                  //Icon(
+                                    //Icons.refresh_outlined,
+                                    //size: isPhone ? 26 : 28,
+                                    //color: appState.selectedTheme == 'dark'
+                                        //? Colors.white
+                                        //: Colors.black87,
+                                  //),
+                                  //const SizedBox(width: 4),
+                                  //Text(
+                                    //"Refresh",
+                                    //style: theme.textTheme.labelLarge?.copyWith(
+                                      //fontFamily: "montserrat",
+                                      //fontSize: isPhone ? 13 : 16,
+                                      //color: appState.selectedTheme == 'dark'
+                                          //? Colors.white
+                                          //: Colors.black87,
+                                      //fontWeight: FontWeight.bold,
+                                    //),
+                                  //),
+                                //],
+                              //),
+                            //),
+                          //),
+                        //),
+                      //),
+                    //),
                   ],
                 ),
                 SizedBox(height: isPhone ? 6 : 10),

@@ -85,7 +85,7 @@ class AnnouncementData {
   final String _authorUUID;
 
   String _title, _clazz, _desc;
-  DateTime _due;
+  DateTime? _due;
   DateTime? _publish;
   bool _isCompleted = false;
   final bool _isPublic;
@@ -96,23 +96,28 @@ class AnnouncementData {
   void _calcChecksum() {
     var b0 = utf8.encode(_title);
     var b1 = utf8.encode(_clazz);
-    var b2 = int32bytes(_due.millisecondsSinceEpoch);
     var b3 = utf8.encode(_desc);
     var b4 = utf8.encode(_authorUUID);
     var b5 = int32bytes(_id);
 
     var output = AccumulatorSink<Digest>();
     var input = sha1.startChunkedConversion(output);
+
     input.add(b0);
     input.add(b1);
-    input.add(b2);
+
+    // ✅ Only add due if it exists
+    if (_due != null) {
+      input.add(int32bytes(_due!.millisecondsSinceEpoch));
+    }
+
     input.add(b3);
     input.add(b4);
     input.add(b5);
-    
-    var publishDate = _publish;
-    if (publishDate != null) {
-      input.add(int32bytes(publishDate.millisecondsSinceEpoch));
+
+    // Publish date (optional)
+    if (_publish != null) {
+      input.add(int32bytes(_publish!.millisecondsSinceEpoch));
     }
 
     input.close();
@@ -123,7 +128,7 @@ class AnnouncementData {
   AnnouncementData(
     String title,
     String clazz,
-    DateTime due,
+    DateTime? due,
     DateTime? publish,
     String description,
     String authorUUID,
@@ -200,10 +205,10 @@ class AnnouncementData {
   }
 
   String getDue() {
-    return dateFormatDateTime(_due);
+    return _due == null ? "" : dateFormatDateTime(_due!);
   }
 
-  DateTime getDueAsDateTime() {
+  DateTime? getDueAsDateTime() {
     return _due;
   }
 
@@ -224,7 +229,8 @@ class AnnouncementData {
   }
 
   int getDaysToDue() {
-    return _due.difference(DateTime.now()).inDays;
+    if (_due == null) return 9999; // or any large number
+    return _due!.difference(DateTime.now()).inDays;
   }
 
   String getChecksum() {
@@ -243,14 +249,20 @@ class AnnouncementData {
   }
 
   static int sortFunction(AnnouncementData a, AnnouncementData b) {
-    if (a.isCompleted() && !b.isCompleted()) {
-      return 1;
-    } else if (!a.isCompleted() && b.isCompleted()) {
-      return -1;
+    if (a.isCompleted() && !b.isCompleted()) return 1;
+    if (!a.isCompleted() && b.isCompleted()) return -1;
+
+    if (a._due == null && b._due != null) return -1;
+    if (a._due != null && b._due == null) return 1;
+
+    if (a._due != null && b._due != null) {
+      return a._due!.millisecondsSinceEpoch - b._due!.millisecondsSinceEpoch;
     }
 
-    return a._due.millisecondsSinceEpoch - b._due.millisecondsSinceEpoch;
+    return b.getPublishAsDateTime()!.millisecondsSinceEpoch -
+          a.getPublishAsDateTime()!.millisecondsSinceEpoch;
   }
+  
 
   @override
   bool operator ==(Object other) {

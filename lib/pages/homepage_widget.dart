@@ -54,6 +54,7 @@ class AnnouncementList {
   late final bool isTablet;
 
   bool isTeacherUser = false;
+  Set<String> userRoles = {};
 
   Future<Map<String, String>?> _getAuthorInfo(String uid) async {
     try {
@@ -95,24 +96,48 @@ class AnnouncementList {
   {
     _initTeacherStatus();
   }
-  void _initTeacherStatus() async { /* ... */ }
-
-  Future<bool> isTeacher(String uid) async {
+  
+  void _initTeacherStatus() async {
     try {
       final doc = await FirebaseFirestore.instance
           .collection('users')
-          .doc(uid)
+          .doc(account.uuid)
           .get();
 
-      if (!doc.exists) return false;
+      if (!doc.exists) return;
 
       final data = doc.data();
-      // Check if 'teacher' field exists and is an empty string
-      return data?['teacher'] != null && data!['teacher'] == "";
+
+      if (data == null) return;
+
+      userRoles.clear();
+      isTeacherUser = false;
+
+      data.forEach((key, value) {
+        if (key == "teacher") {
+          isTeacherUser = true;
+        } else {
+          // treat every field name as a role
+          userRoles.add(key);
+        }
+      });
+      parentSetState(() {});
     } catch (e) {
-      print('Error checking teacher role: $e');
-      return false;
+      print("Error loading roles: $e");
     }
+  }
+
+  bool canDeleteAnnouncement(AnnouncementData data) {
+    // Author
+    if (data.getAuthorUUID() == account.uuid) return true;
+
+    // Teacher
+    if (isTeacherUser) return true;
+
+    // Class rep (role matches class)
+    if (userRoles.contains(data.getClass())) return true;
+
+    return false;
   }
 
   ListView buildListView() {
@@ -238,9 +263,12 @@ class AnnouncementList {
             : Colors.white.withOpacity(0.8);
 
     final dueDays = announcement.getDaysToDue();
+    final dueDate = announcement.getDueAsDateTime(); // Nullable
+    final showBadge = completed || dueDate != null;
 
-      // BADGE TEXT COLOR
-      late Color badgeTextColor;
+    // Only compute badgeTextColor if badge will show
+    Color? badgeTextColor;
+    if (showBadge) {
       if (completed) {
         badgeTextColor = const Color.fromRGBO(125, 125, 125, 0.9);
       } else {
@@ -259,31 +287,17 @@ class AnnouncementList {
           badgeTextColor = Colors.green;
         }
       }
-
-      // BADGE BG
-      final badgeBg = completed
-          ? badgeTextColor.withOpacity(0.15)
-          : badgeTextColor.withOpacity(0.20);
-
-    if (completed) {
-      badgeTextColor = const Color.fromRGBO(125, 125, 125, 0.9);
-    } else {
-      final d = dueDays;
-      if (d == 0) {
-        badgeTextColor = const Color.fromRGBO(255, 0, 0, 1);
-      } else if (d == 1 || d == 2) {
-        badgeTextColor = Colors.orange;
-      } else if (d == 3) {
-        badgeTextColor = Colors.orangeAccent;
-      } else if (d == 4) {
-        badgeTextColor = Colors.lightGreen;
-      } else {
-        badgeTextColor = d < 0 ? const Color.fromRGBO(255, 120, 120, 1) : Colors.green;
-      }
     }
 
+    // BADGE BG (only needed if badge will show)
+    final badgeBg = (badgeTextColor != null)
+        ? badgeTextColor.withOpacity(completed ? 0.15 : 0.20)
+        : null;
+
     return Padding(
-      padding: isPhone? const EdgeInsets.symmetric(horizontal: 0.0, vertical: 0) : const EdgeInsets.symmetric(horizontal: 16.0, vertical: 0),
+      padding: isPhone
+          ? const EdgeInsets.symmetric(horizontal: 0.0, vertical: 0)
+          : const EdgeInsets.symmetric(horizontal: 16.0, vertical: 0),
       child: Card(
         color: cardBg,
         shape: RoundedRectangleBorder(
@@ -314,25 +328,30 @@ class AnnouncementList {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: isPhone? _strokedTitle(announcement.getTitle(), completed, fontSize: 15)
-                                    : _strokedTitle(announcement.getTitle(), completed)
+                      child: isPhone
+                          ? _strokedTitle(
+                              announcement.getTitle(), completed,
+                              fontSize: 15)
+                          : _strokedTitle(announcement.getTitle(), completed),
                     ),
                     const SizedBox(width: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        completed ? announcement.getDue() : deadlineStr(announcement.getDueAsDateTime()),
-                        style: TextStyle(
-                          fontFamily: "montserrat",
-                          fontWeight: FontWeight.bold,
-                          color: badgeTextColor,
+                    // Only show badge if there is a due date or it's completed
+                    if (showBadge && badgeTextColor != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          completed ? announcement.getDue() : deadlineStr(dueDate!),
+                          style: TextStyle(
+                            fontFamily: "montserrat",
+                            fontWeight: FontWeight.bold,
+                            color: badgeTextColor,
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
 
@@ -344,11 +363,13 @@ class AnnouncementList {
                   children: [
                     Expanded(
                       child: Text(
-                        displayClasses[announcement.getClass()] ?? announcement.getClass(),
+                        displayClasses[announcement.getClass()] ??
+                            announcement.getClass(),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontFamily: "montserrat",
                           fontSize: isPhone ? 13 : null,
-                          color: theme.colorScheme.onSurface.withAlpha((0.6 * 255).toInt()),
+                          color: theme.colorScheme.onSurface
+                              .withAlpha((0.6 * 255).toInt()),
                         ),
                       ),
                     ),
@@ -359,7 +380,8 @@ class AnnouncementList {
                         Text(
                           announcement.isPublic() ? "Public" : "Personal",
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurface.withAlpha((0.6 * 255).toInt()),
+                            color: theme.colorScheme.onSurface
+                                .withAlpha((0.6 * 255).toInt()),
                             fontFamily: "montserrat",
                           ),
                         ),
@@ -376,7 +398,8 @@ class AnnouncementList {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withAlpha((0.75 * 255).toInt()),
+                    color: theme.colorScheme.onSurface
+                        .withAlpha((0.75 * 255).toInt()),
                     fontFamily: "montserrat",
                   ),
                 ),
@@ -441,7 +464,7 @@ class AnnouncementList {
     Function removeAnnouncementFunc,
   ) {
     final cardBg = theme.cardColor;
-    final bool canDelete = data.getAuthorUUID() == account.uuid || isTeacherUser;
+    final bool canDelete = canDeleteAnnouncement(data);
     final ScrollController descController = ScrollController();
     final borderColor = appState.selectedTheme == 'ytss'
         ? Colors.grey[300]!
@@ -504,7 +527,7 @@ class AnnouncementList {
         ),
         const SizedBox(height: 20),
 
-        Text(
+        const Text(
           "Description:",
           style: TextStyle(
             fontFamily: "montserrat",
@@ -575,7 +598,7 @@ class AnnouncementList {
           _labelValueRow("Posted Date:", data.getPublish(), fontSize: 12),
         ],
         const SizedBox(height: 2),
-        _labelValueRow("Due:", data.getDue(), fontSize: 12),
+        _labelValueRow("Due:", data.getDue().isEmpty ? "No deadline" : data.getDue(), fontSize: 12),
         const SizedBox(height: 2),
         _labelValueRow(
           "Type:",
@@ -637,8 +660,7 @@ class AnnouncementList {
     // DELETE
     TextButton(
       onPressed: () async {
-        bool teacher = await isTeacher(account.uuid);
-        if (data.getAuthorUUID() == account.uuid || teacher) {
+        if (canDeleteAnnouncement(data)) {
           final themeLocal = Theme.of(context);
           showDialog(
             context: context,

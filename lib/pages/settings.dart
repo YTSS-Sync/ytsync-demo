@@ -12,6 +12,66 @@ Future<List<String>> _fetchAvailableClasses() async {
   return snapshot.docs.map((doc) => doc.id).toList();
 }
 
+/// Class headers for Sec 1
+final Map<String, List<String>> _sec1Headers = {
+  "Secondary 1": ["Secondary 1"],
+  "1A": ["1A"],
+  "1B": ["1B"],
+  "1C": ["1C"],
+  "1D": ["1D"],
+  "1E": ["1E"],
+  "1F": ["1F"],
+  "1G": ["1G"],
+  "FCE": ["FCE"],
+  "D&T": ["D&T"],
+  "Music": ["Music"],
+  "Art": ["Art"],
+  "English": ["English"],
+  "Chinese": ["Chinese", "Higher Chinese"],
+  "Malay": ["Malay", "Higher Malay"],
+  "Tamil": ["Tamil", "Higher Tamil"],
+  "Maths": ["Maths"],
+  "Science": ["Science"],
+  "Humanities": ["Humanities"],
+  "Geography": ["Geography"],
+  "History": ["History"],
+  "Literature": ["Literature"],
+};
+
+/// Empty headers for Sec 2–4 for now
+final Map<String, List<String>> _sec2Headers = {};
+final Map<String, List<String>> _sec3Headers = {};
+final Map<String, List<String>> _sec4Headers = {};
+
+/// Returns the header for a class, based on the level
+String getHeaderFromClass(String classData, String level) {
+  Map<String, List<String>> headers;
+  switch (level) {
+    case "Sec 1":
+      headers = _sec1Headers;
+      break;
+    case "Sec 2":
+      headers = _sec2Headers;
+      break;
+    case "Sec 3":
+      headers = _sec3Headers;
+      break;
+    case "Sec 4":
+      headers = _sec4Headers;
+      break;
+    default:
+      headers = {};
+  }
+
+  for (var entry in headers.entries) {
+    for (var keyword in entry.value) {
+      if (classData.contains(keyword)) return entry.key;
+    }
+  }
+
+  return "Others"; // Any class that doesn't match goes here
+}
+
 class SettingsPage extends StatefulWidget {
   final List<String> selectedClasses;
   final HashMap<String, String> displayClasses;
@@ -76,33 +136,39 @@ class SettingsPageState extends State<SettingsPage> {
   }
 
   void revertChanges() {
-    _classesChanged.clear();
+    setState(() {
+      _selectedClasses = List.from(widget.selectedClasses); // reset to initial selection
+      _classesChanged.clear(); // clear pending changes
+      _isChangesMade = false; // mark no changes
+    });
   }
 
-  void saveChanges() async {
+  Future<void> saveChanges() async {
     widget.onMultipleClassSelect(_selectedClasses);
 
-    for (String className in _classesChanged) {
-      if (_selectedClasses.contains(className)) {
-        if (!await changeSelectedClassesInServer(className, true)) {
-          if (context.mounted) showSnackBar(context, "Error: settings could not be synced. Try again.");
-        }
-      } else {
-        if (!await changeSelectedClassesInServer(className, false)) {
-          if (context.mounted) showSnackBar(context, "Error: settings could not be synced. Try again.");
-        }
+    try {
+      // Send all classes to server, not just _classesChanged
+      await Future.wait(_selectedClasses.map((className) {
+        return changeSelectedClassesInServer(className, true);
+      }).toList());
+
+      // Optional: deselect removed classes on server
+      for (var removed in widget.selectedClasses.where((c) => !_selectedClasses.contains(c))) {
+        await changeSelectedClassesInServer(removed, false);
       }
+
+      // Save theme & preferences
+      changeAppTheme(_newTheme, widget, this);
+      appSaveToPref();
+
+      _classesChanged.clear();
+      _isChangesMade = false;
+
+      if (context.mounted) showSnackBar(context, "Settings Saved!");
+    } catch (e) {
+      if (context.mounted) showSnackBar(context, "Error: settings could not be synced. Try again.");
+      rethrow; // so back button can detect failure
     }
-
-    changeAppTheme(_newTheme, widget, this);
-    appSaveToPref();
-
-    if (context.mounted) {
-      Navigator.pop(context);
-      showSnackBar(context, "Settings Saved!");
-    }
-
-    _classesChanged.clear();
   }
 
   Widget buildSelectableOption({
@@ -474,119 +540,24 @@ class SettingsPageState extends State<SettingsPage> {
         centerTitle: true,
         automaticallyImplyLeading: false,
         leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back,
-            color: appState.selectedTheme == 'dark' ? Colors.black : Colors.white,
-          ),
-          onPressed: () {
-            if (_isChangesMade) {
-              showDialog(
-                context: context,
-                builder: (BuildContext context) {
-                  return Dialog(
-                    backgroundColor: Colors.transparent,
-                    insetPadding: const EdgeInsets.all(16),
-                    child: Material(
-                      borderRadius: BorderRadius.circular(20),
-                      color: appState.selectedTheme == 'dark' ? Colors.grey[850] : Colors.white,
-                      elevation: 8,
-                      child: Container(
-                        width: 350,
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: appState.selectedTheme == 'dark' ? Colors.grey[850] : Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.grey.shade500,
-                            width: 2,
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              "Unsaved Changes",
-                              style: TextStyle(
-                                fontFamily: "montserrat",
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: color1,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              "You have unsaved changes. Do you want to revert them or cancel?",
-                              style: TextStyle(
-                                fontFamily: "montserrat",
-                                fontSize: 16,
-                                color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 24),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: color3,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                      side: BorderSide(color: Colors.grey.shade500, width: 2),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 24),
-                                  ),
-                                  onPressed: () {
-                                    revertChanges();
-                                    changeAppTheme(_oldTheme, widget, this);
-                                    Navigator.pop(context);
-                                    Navigator.pop(context);
-                                  },
-                                  child: Text(
-                                    "Revert",
-                                    style: TextStyle(
-                                      fontFamily: "montserrat",
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                      color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                    ),
-                                  ),
-                                ),
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: color1,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 24),
-                                  ),
-                                  onPressed: () => Navigator.pop(context),
-                                  child: Text(
-                                    "Cancel",
-                                    style: TextStyle(
-                                      fontFamily: "montserrat",
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                      color: appState.selectedTheme == 'dark' ? Colors.black : Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              );
-            } else {
-              Navigator.pop(context);
-            }
-          },
+        icon: Icon(
+          Icons.arrow_back,
+          color: appState.selectedTheme == 'dark' ? Colors.black : Colors.white,
         ),
+        onPressed: () async {
+          if (_isChangesMade) {
+            try {
+              await saveChanges(); // attempt to save everything
+              if (context.mounted) Navigator.pop(context);
+            } catch (e) {
+              // If save fails, show error and stay on page
+              showSnackBar(context, "Failed to save changes. Try again.");
+            }
+          } else {
+            Navigator.pop(context);
+          }
+        },
+      ),
         title: Text(
           "Settings",
           style: TextStyle(
@@ -819,230 +790,249 @@ class SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 20),
             // CLASS SUBSCRIPTIONS
-              _buildSelectableSection(
-                title: "Class Subscriptions",
-                color1: appState.selectedTheme == 'dark' ? const Color.fromARGB(255, 57, 57, 57) : color1,
-                color2: color2,
-                color3: color3,
-                child: StatefulBuilder(
-                  builder: (context, setStateSB) {
-                    final ScrollController classListController = ScrollController();
+             _buildSelectableSection(
+              title: "Class Subscriptions",
+              color1: appState.selectedTheme == 'dark'
+                  ? const Color.fromARGB(255, 57, 57, 57)
+                  : color1,
+              color2: color2,
+              color3: color3,
+              child: StatefulBuilder(
+                builder: (context, setStateSB) {
+                  final ScrollController classListController = ScrollController();
 
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Main button showing number of selected classes
-                        InkWell(
-                          onTap: () => setStateSB(() => _isClassDropdownOpen = !_isClassDropdownOpen),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: color3,
-                              border: Border.all(color: Colors.grey.shade400, width: 2),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.class_sharp),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    "${_selectedClasses.length} classes selected",
-                                    style: TextStyle(
-                                      fontFamily: "montserrat",
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                    ),
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Main dropdown button
+                      InkWell(
+                        onTap: () =>
+                            setStateSB(() => _isClassDropdownOpen = !_isClassDropdownOpen),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: color3,
+                            border: Border.all(color: Colors.grey.shade400, width: 2),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.class_sharp),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  "${_selectedClasses.length} classes selected",
+                                  style: TextStyle(
+                                    fontFamily: "montserrat",
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: appState.selectedTheme== "dark"? Colors.white : Colors.black,
                                   ),
                                 ),
-                                Icon(
-                                  _isClassDropdownOpen ? Icons.arrow_drop_up : Icons.arrow_drop_down,
-                                  color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                ),
-                              ],
-                            ),
+                              ),
+                              Icon(
+                                _isClassDropdownOpen
+                                    ? Icons.arrow_drop_up
+                                    : Icons.arrow_drop_down,
+                                color: appState.selectedTheme == "dark"? Colors.white : Colors.black,
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        // Levels Dropdown
-                        if (_isClassDropdownOpen)
-                          Column(
-                            children: ["Sec 1", "Sec 2", "Sec 3", "Sec 4"].map((level) {
-                              final isOpen = _isDropdownOpenLvl[level] ?? false;
-                              return Column(
-                                children: [
-                                  // Level Button
-                                  InkWell(
-                                    onTap: () async {
-                                      setStateSB(() => _isDropdownOpenLvl[level] = !isOpen);
+                      ),
+                      const SizedBox(height: 12),
 
-                                      if (!_availableClassesByLevel.containsKey(level) && !isOpen) {
-                                        try {
-                                          final doc = await FirebaseFirestore.instance
-                                              .collection('classes')
-                                              .doc(level)
-                                              .get();
+                      // Levels Dropdown
+                      if (_isClassDropdownOpen)
+                        Column(
+                          children: ["Sec 1", "Sec 2", "Sec 3", "Sec 4"].map((level) {
+                            final isOpen = _isDropdownOpenLvl[level] ?? false;
+                            return Column(
+                              children: [
+                                // Level Button
+                                InkWell(
+                                  onTap: () async {
+                                    setStateSB(() =>
+                                        _isDropdownOpenLvl[level] = !isOpen);
 
-                                          if (doc.exists) {
-                                            final data = doc.data() as Map<String, dynamic>;
+                                    if (!_availableClassesByLevel.containsKey(level) &&
+                                        !isOpen) {
+                                      try {
+                                        final doc = await FirebaseFirestore.instance
+                                            .collection('classes')
+                                            .doc(level)
+                                            .get();
 
-                                            final classList = data.keys.toList();
-
-                                            classList.sort((a, b) {
-                                              final aLower = a.toLowerCase();
-                                              final bLower = b.toLowerCase();
-
-                                              final aIsSecondary = aLower.startsWith("secondary");
-                                              final bIsSecondary = bLower.startsWith("secondary");
-
-                                              if (aIsSecondary && !bIsSecondary) return -1;
-                                              if (!aIsSecondary && bIsSecondary) return 1;
-
-                                              final regex = RegExp(r'(\d+)|([a-zA-Z]+)');
-                                              final aParts =
-                                                  regex.allMatches(aLower).map((m) => m.group(0)!).toList();
-                                              final bParts =
-                                                  regex.allMatches(bLower).map((m) => m.group(0)!).toList();
-
-                                              for (int i = 0; i < aParts.length && i < bParts.length; i++) {
-                                                final aPart = aParts[i];
-                                                final bPart = bParts[i];
-
-                                                final aNum = int.tryParse(aPart);
-                                                final bNum = int.tryParse(bPart);
-
-                                                if (aNum != null && bNum != null) {
-                                                  if (aNum != bNum) return aNum.compareTo(bNum);
-                                                } else if (aNum != null) {
-                                                  return -1;
-                                                } else if (bNum != null) {
-                                                  return 1;
-                                                } else {
-                                                  final cmp = aPart.compareTo(bPart);
-                                                  if (cmp != 0) return cmp;
-                                                }
-                                              }
-
-                                              return aParts.length.compareTo(bParts.length);
-                                            });
-
-                                            _availableClassesByLevel[level] = classList;
-                                          } else {
-                                            _availableClassesByLevel[level] = [];
-                                          }
-
-                                          setStateSB(() {});
-                                        } catch (e) {
-                                          showSnackBar(context, "Failed to load $level classes: $e");
+                                        if (doc.exists) {
+                                          final data =
+                                              doc.data() as Map<String, dynamic>;
+                                          final classList = data.keys.toList();
+                                          classList.sort();
+                                          _availableClassesByLevel[level] = classList;
+                                        } else {
+                                          _availableClassesByLevel[level] = [];
                                         }
+
+                                        setStateSB(() {});
+                                      } catch (e) {
+                                        showSnackBar(
+                                            context, "Failed to load $level classes: $e");
                                       }
-                                    },
-                                    child: Container(
-                                      width: double.infinity,
-                                      margin: const EdgeInsets.symmetric(vertical: 4),
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                      decoration: BoxDecoration(
-                                        color: color3,
-                                        border: Border.all(color: Colors.grey.shade400, width: 2),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Icon(Icons.school),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Text(
-                                              "$level classes",
-                                              style: TextStyle(
-                                                fontFamily: "montserrat",
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.bold,
-                                                color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                              ),
+                                    }
+                                  },
+                                  child: Container(
+                                    width: double.infinity,
+                                    margin: const EdgeInsets.symmetric(vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 16, vertical: 12),
+                                    decoration: BoxDecoration(
+                                      color: color3,
+                                      border:
+                                          Border.all(color: Colors.grey.shade400, width: 2),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.school),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            "$level classes",
+                                            style: TextStyle(
+                                              fontFamily: "montserrat",
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.bold,
+                                              color: appState.selectedTheme== "dark"? Colors.white : Colors.black,
                                             ),
                                           ),
-                                          Icon(
-                                            isOpen ? Icons.arrow_drop_up : Icons.arrow_drop_down,
-                                            color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                          ),
-                                        ],
+                                        ),
+                                        Icon(
+                                          isOpen ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                                          color: appState.selectedTheme == "dark"? Colors.white : Colors.black,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+
+                                if (isOpen)
+                                  SizedBox(
+                                    height: isPhone ? 400 : 250,
+                                    child: NotificationListener<ScrollNotification>(
+                                      onNotification: (scrollNotification) {
+                                        if (scrollNotification is ScrollUpdateNotification) {
+                                          if (classListController.hasClients &&
+                                              classListController.position.pixels !=
+                                                  classListController.position
+                                                      .minScrollExtent &&
+                                              classListController.position.pixels !=
+                                                  classListController.position
+                                                      .maxScrollExtent) {
+                                            return true;
+                                          }
+                                        }
+                                        return false;
+                                      },
+                                      child: ListView(
+                                        controller: classListController,
+                                        physics: const ClampingScrollPhysics(),
+                                        children: () {
+                                          // Group classes by header
+                                          Map<String, List<String>> groupedClasses = {};
+                                          for (var classData
+                                              in _availableClassesByLevel[level] ?? []) {
+                                            final header = getHeaderFromClass(classData, level);
+                                            groupedClasses.putIfAbsent(header, () => []);
+                                            groupedClasses[header]!.add(classData);
+                                          }
+
+                                          // Keep headers in order
+                                          final orderedHeaders = level == "Sec 1"
+                                              ? _sec1Headers.keys.toList()
+                                              : [];
+
+                                          // Add "Other" at the end if exists
+                                          if (groupedClasses.containsKey("Others")) {
+                                            orderedHeaders.add("Others");
+                                          }
+
+                                          // Build widgets
+                                          return orderedHeaders
+                                              .where((h) => groupedClasses[h]?.isNotEmpty ?? false)
+                                              .map((header) {
+                                            final classes = groupedClasses[header]!;
+
+                                            return Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Padding(
+                                                  padding: const EdgeInsets.symmetric(
+                                                      horizontal: 12, vertical: 8),
+                                                  child: Text(
+                                                    header,
+                                                    style: const TextStyle(
+                                                      fontFamily: "montserrat",
+                                                      fontSize: 14,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ),
+                                                ...classes.map((classData) {
+                                                  final isChecked =
+                                                      _selectedClasses.contains(classData);
+                                                  return Container(
+                                                    margin: const EdgeInsets.symmetric(
+                                                        horizontal: 12, vertical: 2),
+                                                    padding: EdgeInsets.symmetric(
+                                                        horizontal: 8, vertical: isPhone ? 0 : 4),
+                                                    decoration: BoxDecoration(
+                                                      color: appState.selectedTheme == "dark"? Colors.grey[700]: Colors.white,
+                                                      borderRadius: BorderRadius.circular(8),
+                                                    ),
+                                                    child: CheckboxListTile(
+                                                      controlAffinity:
+                                                          ListTileControlAffinity.leading,
+                                                      contentPadding:
+                                                          const EdgeInsets.symmetric(horizontal: 4),
+                                                      title: Text(
+                                                        classData,
+                                                        style: TextStyle(
+                                                          fontFamily: "montserrat",
+                                                          fontSize: 12,
+                                                          color: appState.selectedTheme == "dark"? Colors.white : Colors.black,
+                                                        ),
+                                                      ),
+                                                      value: isChecked,
+                                                      activeColor: appState.selectedTheme == "light"?
+                                                                const Color(0xFF0070D1)
+                                                                : appState.selectedTheme == "ytss"?
+                                                                const Color.fromARGB(255, 17, 6, 161)
+                                                                : Colors.white,
+                                                      onChanged: (bool? checked) {
+                                                        setState(() {
+                                                          _isChangesMade = true;
+                                                          if (checked == true) {
+                                                            _selectedClasses.add(classData);
+                                                          } else {
+                                                            _selectedClasses.remove(classData);
+                                                          }
+                                                          _classesChanged.add(classData);
+                                                        });
+                                                      },
+                                                    ),
+                                                  );
+                                                }).toList(),
+                                              ],
+                                            );
+                                          }).toList();
+                                        }(),
                                       ),
                                     ),
                                   ),
-
-                                  if (isOpen)
-                                    SizedBox(
-                                      height: isPhone? 400 : 250,
-                                      child: NotificationListener<ScrollNotification>(
-                                        onNotification: (scrollNotification) {
-                                          if (scrollNotification is ScrollUpdateNotification) {
-                                            // Only allow inner list to scroll
-                                            if (classListController.hasClients &&
-                                                classListController.position.pixels !=
-                                                    classListController.position.minScrollExtent &&
-                                                classListController.position.pixels !=
-                                                    classListController.position.maxScrollExtent) {
-                                              return true; // Stop parent scroll
-                                            }
-                                          }
-                                          return false;
-                                        },
-                                        child: ListView.builder(
-                                          controller: classListController,
-                                          physics: const ClampingScrollPhysics(),
-                                          itemCount: _availableClassesByLevel[level]?.length ?? 0,
-                                          itemBuilder: (context, index) {
-                                            final classData = _availableClassesByLevel[level]![index];
-                                            final subject = classData.split(" - ")[0];
-                                            final isChecked = _selectedClasses.contains(classData);
-
-                                            return Container(
-                                              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                                              padding: EdgeInsets.symmetric(horizontal: 8, vertical: isPhone? 0 : 4),
-                                              decoration: BoxDecoration(
-                                                color: appState.selectedTheme == 'dark'
-                                                    ? Colors.grey[800]
-                                                    : Colors.white,
-                                                borderRadius: BorderRadius.circular(8),
-                                              ),
-                                              child: CheckboxListTile(
-                                                controlAffinity: ListTileControlAffinity.leading,
-                                                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                                                title: Text(
-                                                  subject,
-                                                  style: TextStyle(
-                                                    fontFamily: "montserrat",
-                                                    fontSize: 12,
-                                                    color: appState.selectedTheme == 'dark' ? Colors.white : Colors.black,
-                                                  ),
-                                                ),
-                                                value: isChecked,
-                                                activeColor: appState.selectedTheme == 'light'
-                                                    ? const Color(0xFF0070D1)
-                                                    : appState.selectedTheme == 'dark'
-                                                        ? Colors.white
-                                                        : const Color.fromARGB(255, 17, 6, 161),
-                                                onChanged: (bool? checked) {
-                                                  setState(() {
-                                                    _isChangesMade = true;
-                                                    if (checked == true) {
-                                                      _selectedClasses.add(classData);
-                                                    } else {
-                                                      _selectedClasses.remove(classData);
-                                                    }
-                                                    _classesChanged.add(classData);
-                                                  });
-                                                },
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              );
-                            }).toList(),
+                              ],
+                            );
+                          }).toList(),
                           ),
                       ],
                     );

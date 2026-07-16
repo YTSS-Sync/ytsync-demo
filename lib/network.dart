@@ -104,12 +104,12 @@ Future<(bool, String)> firebaseInit([
     _classUser.clear();
     _formClass.clear();
 
+    // Load form class list
     if (initApp) {
-      await database.collection("classRegNum").get().then((event) {
-        for (var doc in event.docs) {
-          _formClass.add(doc.id);
-        }
-      });
+      final classRegNumSnapshot = await database.collection("classRegNum").get();
+      for (var doc in classRegNumSnapshot.docs) {
+        _formClass.add(doc.id);
+      }
 
       dynamic accountUnsafe;
 
@@ -138,119 +138,137 @@ Future<(bool, String)> firebaseInit([
       }
     }
 
-    await database.collection("announcements").get().then((event) {
-      for (var doc in event.docs) {
-        Map<String, dynamic> content = doc.data();
-        AnnouncementData data = AnnouncementData(
-          content["title"],
-          content["class"],
-          DateTime.parse(content["due"].toDate().toString()),
-          content.containsKey("publish")
-              ? DateTime.parse(content["publish"].toDate().toString())
-              : null,
-          content["desc"],
-          content["authorUUID"],
-          true,
-        );
-        data.setId(content["id"]);
+    // Load public announcements
+    final publicAnnouncementsSnapshot = await database.collection("announcements").get();
+    for (var doc in publicAnnouncementsSnapshot.docs) {
+      final content = doc.data();
 
-        database
-            .collection("users")
-            .doc(account.uuid)
-            .collection("completed")
-            .doc(data.getChecksum())
-            .get()
-            .then((item) {
-              final content2 = item.data();
-              if (content2 != null && content2["isCompleted"]) {
-                data.complete(true);
-              }
-            });
+      final DateTime? due = content.containsKey("due") && content["due"] != null
+          ? (content["due"] as Timestamp).toDate()
+          : null;
 
-        _announcementServer.add(data);
+      final DateTime? publish = content.containsKey("publish") && content["publish"] != null
+          ? (content["publish"] as Timestamp).toDate()
+          : null;
+
+      final data = AnnouncementData(
+        content["title"],
+        content["class"],
+        due,
+        publish,
+        content["desc"],
+        content["authorUUID"],
+        true,
+      );
+      data.setId(content["id"]);
+
+      // Check completion
+      final completedDoc = await database
+          .collection("users")
+          .doc(account.uuid)
+          .collection("completed")
+          .doc(data.getChecksum())
+          .get();
+      if (completedDoc.exists) {
+        final completedData = completedDoc.data();
+        if (completedData != null && completedData["isCompleted"] == true) {
+          data.complete(true);
+        }
       }
-    });
 
-    await database
+      _announcementServer.add(data);
+    }
+
+    // Load user-specific announcements
+    final userAnnouncementsSnapshot = await database
         .collection("users")
         .doc(account.uuid)
         .collection("announcements")
-        .get()
-        .then((item) {
-          for (var doc in item.docs) {
-            Map<String, dynamic> content = doc.data();
-            AnnouncementData data = AnnouncementData(
-              content["title"],
-              content["class"],
-              DateTime.parse(content["due"].toDate().toString()),
-              content.containsKey("publish")
-                  ? DateTime.parse(content["publish"].toDate().toString())
-                  : null,
-              content["desc"],
-              content["authorUUID"],
-              false,
-            );
-            data.setId(content["id"]);
+        .get();
+    for (var doc in userAnnouncementsSnapshot.docs) {
+      final content = doc.data();
 
-            database
-                .collection("users")
-                .doc(account.uuid)
-                .collection("completed")
-                .doc(data.getChecksum())
-                .get()
-                .then((item) {
-                  final content2 = item.data();
-                  if (content2 != null && content2["isCompleted"]) {
-                    data.complete(true);
-                  }
-                });
+      final DateTime? due = content.containsKey("due") && content["due"] != null
+          ? (content["due"] as Timestamp).toDate()
+          : null;
 
-            _announcementServer.add(data);
-          }
-        });
+      final DateTime? publish = content.containsKey("publish") && content["publish"] != null
+          ? (content["publish"] as Timestamp).toDate()
+          : null;
 
-    for (String level in ["Sec 4", "Sec 3", "Sec 2", "Sec 1"]) {
-      await database.collection("classes").doc(level).get().then((item) {
-        Map<String, dynamic>? content = item.data();
-        for (String name in (content?.keys.toList() ?? [])) {
-          _classServer.add(name);
-          _classUser.add(NetworkClass(name, false));
+      final data = AnnouncementData(
+        content["title"],
+        content["class"],
+        due,
+        publish,
+        content["desc"],
+        content["authorUUID"],
+        false,
+      );
+      data.setId(content["id"]);
+
+      // Check completion
+      final completedDoc = await database
+          .collection("users")
+          .doc(account.uuid)
+          .collection("completed")
+          .doc(data.getChecksum())
+          .get();
+      if (completedDoc.exists) {
+        final completedData = completedDoc.data();
+        if (completedData != null && completedData["isCompleted"] == true) {
+          data.complete(true);
         }
-      });
+      }
+
+      _announcementServer.add(data);
     }
 
-    await database
+    // Load classes per level
+    for (String level in ["Sec 4", "Sec 3", "Sec 2", "Sec 1"]) {
+      final levelDoc = await database.collection("classes").doc(level).get();
+      final content = levelDoc.data();
+      if (content != null) {
+        for (String name in content.keys) {
+          if (!_classServer.contains(name)) {
+            _classServer.add(name);
+            _classUser.add(NetworkClass(name, false));
+          }
+        }
+      }
+    }
+
+    // Load user-selected classes
+    final userClassesSnapshot = await database
         .collection("users")
         .doc(account.uuid)
         .collection("classes")
-        .get()
-        .then((item) {
-          for (var minidoc in item.docs) {
-            Map<String, dynamic> content = minidoc.data();
-            if (!_classUser.contains(NetworkClass(minidoc.id, false))) {
-              _classUser.add(
-                NetworkClass(minidoc.id, content["isselected"]),
-              );
-            } else if (content["isselected"]) {
-              _classUser[
-                      _classUser.indexOf(NetworkClass(minidoc.id, false))]
-                  .selected = true;
-            }
-          }
-        });
+        .get();
+    for (var doc in userClassesSnapshot.docs) {
+      final content = doc.data();
+      final className = doc.id;
+      final isSelected = content["isselected"] ?? false;
 
-    _classUser.removeWhere((c) {
+      final index = _classUser.indexWhere((c) => c.name == className);
+      if (index >= 0) {
+        _classUser[index].selected = isSelected;
+      } else {
+        _classUser.add(NetworkClass(className, isSelected));
+      }
+    }
+
+    // Remove classes that no longer exist on server
+    for (var c in List<NetworkClass>.from(_classUser)) {
       if (!_classServer.contains(c.name)) {
-        database
+        await database
             .collection("users")
             .doc(account.uuid)
             .collection("classes")
             .doc(c.name)
             .delete();
-        return true;
+        _classUser.remove(c);
       }
-      return false;
-    });
+    }
   } on FirebaseException catch (e) {
     return (false, getMessageFromErrorCode(e));
   }
@@ -327,28 +345,52 @@ List<AnnouncementData>? receiveAnnouncementFromServer() {
 Future<bool> deleteAnnouncementFromServer(AnnouncementData data) async {
   try {
     var database = FirebaseFirestore.instance;
+
+    // Use title + publish time to find the exact announcement
+    Timestamp? publishTimestamp =
+        data.getPublishAsDateTime() != null ? Timestamp.fromDate(data.getPublishAsDateTime()!) : null;
+
     if (data.isPublic()) {
-      database.collection("announcements").doc(data.getChecksum()).delete();
-      //TODO: use Cloud Functions to delete all users' announcements
+      var querySnapshot = await database
+          .collection("announcements")
+          .where("title", isEqualTo: data.getTitle())
+          .where("publish", isEqualTo: publishTimestamp)
+          .get();
+
+      for (var doc in querySnapshot.docs) {
+        await doc.reference.delete();
+      }
     } else {
-      database
+      var querySnapshot = await database
           .collection("users")
           .doc(account.uuid)
           .collection("announcements")
-          .doc(data.getChecksum())
-          .delete();
+          .where("title", isEqualTo: data.getTitle())
+          .where("publish", isEqualTo: publishTimestamp)
+          .get();
+
+      for (var doc in querySnapshot.docs) {
+        await doc.reference.delete();
+      }
     }
 
-    database
+    // Delete from completed collection as well
+    var completedSnapshot = await database
         .collection("users")
         .doc(account.uuid)
         .collection("completed")
-        .doc(data.getChecksum())
-        .delete();
+        .where("title", isEqualTo: data.getTitle())
+        .where("publish", isEqualTo: publishTimestamp)
+        .get();
+
+    for (var doc in completedSnapshot.docs) {
+      await doc.reference.delete();
+    }
   } on FirebaseException catch (e) {
     getMessageFromErrorCode(e);
     return false;
   }
+
   return true;
 }
 

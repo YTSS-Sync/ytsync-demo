@@ -4,6 +4,22 @@ import 'package:ytsync/main.dart';
 import '../util.dart';
 import 'homepage.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+bool isTeacher(Map<String, dynamic> data) {
+  return data.containsKey("teacher") && data["teacher"] == "";
+}
+
+List<String> getRepClasses(Map<String, dynamic> data) {
+  return data.entries
+      .where((e) => e.value == "" && e.key != "teacher")
+      .map((e) => e.key)
+      .toList();
+}
+
+bool canAddAnnouncement(Map<String, dynamic> data) {
+  return isTeacher(data) || getRepClasses(data).isNotEmpty;
+}
 
 class AddAnnouncementPage extends StatefulWidget {
   final HomePageState homePageState;
@@ -24,14 +40,48 @@ class AddAnnouncementPage extends StatefulWidget {
 }
 
 class AddAnnouncementPageState extends State<AddAnnouncementPage> {
+  Map<String, dynamic> roles = {};
+  bool isTeacherRole = false;
+  List<String> repClasses = [];
+  bool loadedRoles = false;
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _dateController = TextEditingController();
   DateTime? _selectedDueDate;
 
   String? _selectedClass;
-  bool isPublic = false;
-  String? visibilityType;
+
+  Future<void> loadRoles() async {
+    var doc = await FirebaseFirestore.instance
+        .collection("users")
+        .doc(account.uuid)
+        .get();
+
+    if (doc.exists) {
+      roles = doc.data()!;
+      isTeacherRole = isTeacher(roles);
+      repClasses = getRepClasses(roles);
+    }
+
+    loadedRoles = true;
+    setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    loadRoles().then((_) {
+      if (!isTeacherRole && repClasses.isEmpty) {
+        // Use your custom showSnackBar function
+        showSnackBar(context, "You do not have permission to add announcements.");
+
+        // Optional: go back automatically after 3 seconds
+        Future.delayed(const Duration(seconds: 0), () {
+          if (mounted) Navigator.pop(context);
+        });
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -67,6 +117,46 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
     return theme.cardColor;
   }
 
+  Future<void> handleSubmit() async {
+    var clazz = _selectedClass;
+    var pickedDate = includeDeadline ? _selectedDueDate : null;
+
+    if (_titleController.text.isEmpty || clazz == null) {
+      showSnackBar(context, "Please fill all fields.");
+      return;
+    }
+
+    if (includeDeadline && _selectedDueDate == null) {
+      showSnackBar(context, "Please select a deadline.");
+      return;
+    }
+
+    bool ok = await widget.homePageState.addAnnouncement(
+      _titleController.text,
+      clazz,
+      pickedDate,
+      DateTime.now(),
+      _descriptionController.text,
+      account.uuid,
+      true, // always public
+    );
+
+    if (!mounted) return;
+
+    if (ok) {
+      Navigator.pop(context);
+      showSnackBar(
+        context,
+        "Announcement published successfully!",
+      );
+    } else {
+      showSnackBar(
+        context,
+        "Failed to send data. Check your internet.",
+      );
+    }
+  }
+
   BoxDecoration themedBackground(BuildContext context) {
     final theme = Theme.of(context);
 
@@ -96,7 +186,7 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
     final theme = Theme.of(context);
     Color borderColor;
     if (appState.selectedTheme == 'ytss') {
-      borderColor = const Color.fromARGB(255, 181, 181, 181)!;
+      borderColor = const Color.fromARGB(255, 181, 181, 181);
     } else if (appState.selectedTheme == 'light') {
       borderColor = const Color(0xFF0070D1);
     } else {
@@ -109,7 +199,13 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
     );
   }
 
-  InputDecoration themedInput(BuildContext context, String label, IconData icon, {String? hint}) {
+  InputDecoration themedInput(
+    BuildContext context,
+    String label,
+    IconData icon, {
+    String? hint,
+    Widget? suffixIcon, // add this
+  }) {
     final theme = Theme.of(context);
     final fill = getCardColor(context);
     final labelColor = appState.selectedTheme == 'ytss'
@@ -121,7 +217,11 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      prefixIcon: Icon(icon, color: appState.selectedTheme == 'ytss'? const Color.fromARGB(255, 17, 6, 161) : getAccent()),
+      prefixIcon: Icon(icon,
+          color: appState.selectedTheme == 'ytss'
+              ? const Color.fromARGB(255, 17, 6, 161)
+              : getAccent()),
+      suffixIcon: suffixIcon, // <-- add this line
       labelStyle: TextStyle(
         color: labelColor,
         fontFamily: "montserrat",
@@ -145,11 +245,28 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
     );
   }
 
+  bool includeDeadline = false;
+
   @override
   Widget build(BuildContext context) {
-    List<String> classOptions = widget.selectedClasses.isNotEmpty
-        ? widget.selectedClasses
-        : widget.availableClasses;
+    if (!loadedRoles) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    List<String> classOptions = (isTeacherRole ? getRepClasses(roles) : repClasses);
+    if (classOptions.isEmpty && widget.selectedClasses.isNotEmpty) {
+      classOptions = widget.selectedClasses;
+    }
+
+    if (_selectedClass == null) {
+      if (widget.selectedClasses.isNotEmpty) {
+        _selectedClass = widget.selectedClasses.first;
+      } else if (repClasses.isNotEmpty || getRepClasses(roles).isNotEmpty) {
+        _selectedClass = isTeacherRole ? getRepClasses(roles).first : repClasses.first;
+      }
+    }
 
     final theme = Theme.of(context);
     final isPhone = MediaQuery.of(context).size.width < 600;
@@ -274,186 +391,121 @@ class AddAnnouncementPageState extends State<AddAnnouncementPage> {
                         maxLines: 4,
                         decoration: themedInput(context, "Description", Icons.description),
                       ),
+
                       const SizedBox(height: 16),
 
-                      // Due date
-                      TextField(
-                        controller: _dateController,
-                        readOnly: true,
-                        style: TextStyle(
-                          fontFamily: "montserrat",
-                          color: getInputColor(context),
-                        ),
-                        decoration: themedInput(context, "Due Date", Icons.calendar_today),
-                        onTap: () async {
-                          DateTime? picked = await showDatePicker(
-                            context: context,
-                            initialDate: DateTime.now(),
-                            firstDate: DateTime.now(),
-                            lastDate: DateTime(2100),
-                          );
-                          if (picked != null) {
-                            _dateController.text = dateFormatDateTime(picked);
-                            _selectedDueDate = picked;
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 20),
+                      // ✅ Include Deadline toggle
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: includeDeadline,
+                            onChanged: (value) {
+                              setState(() {
+                                includeDeadline = value ?? false;
 
-                      // Visibility dropdown (Public / Personal)
-                      DropdownButtonFormField<String>(
-                        decoration: themedInput(context, "Visibility", Icons.visibility_outlined),
-                        value: visibilityType,
-                        dropdownColor: getCardColor(context),
-                        style: TextStyle(
-                          fontFamily: "montserrat",
-                          color: getInputColor(context),
-                        ),
-                        items: [
-                          DropdownMenuItem(
-                            value: "public",
-                            child: Text(
-                              "Public",
-                              style: TextStyle(
-                                fontFamily: "montserrat",
-                                fontSize: 16,
-                                color: getInputColor(context),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
+                                // Reset if unchecked
+                                if (!includeDeadline) {
+                                  _selectedDueDate = null;
+                                  _dateController.clear();
+                                }
+                              });
+                            },
+                            activeColor: getAccent(),
                           ),
-                          DropdownMenuItem(
-                            value: "private",
-                            child: Text(
-                              "Personal",
-                              style: TextStyle(
-                                fontFamily: "montserrat",
-                                fontSize: 16,
-                                color: getInputColor(context),
-                                fontWeight: FontWeight.bold,
-                              ),
+                          const SizedBox(width: 8),
+                          Text(
+                            "Include Deadline?",
+                            style: TextStyle(
+                              fontFamily: "montserrat",
+                              color: getInputColor(context),
                             ),
                           ),
                         ],
-                        onChanged: (v) {
-                          setState(() {
-                            visibilityType = v;
-                            isPublic = v == "public";
-                          });
-                        },
                       ),
 
-                      const SizedBox(height: 28),
+                      // ✅ Show date picker ONLY if enabled
+                      if (includeDeadline) ...[
+                        const SizedBox(height: 12),
+
+                        TextField(
+                          controller: _dateController,
+                          readOnly: true,
+                          style: TextStyle(
+                            fontFamily: "montserrat",
+                            color: getInputColor(context),
+                          ),
+                          decoration: themedInput(
+                            context,
+                            "Deadline",
+                            Icons.calendar_today,
+                            hint: "Tap to select",
+                            suffixIcon: Icon(Icons.calendar_today, color: appState.selectedTheme == "ytss"? const Color.fromARGB(255, 17, 6, 161) : getAccent()),
+                          ),
+                          onTap: () async {
+                            DateTime? picked = await showDatePicker(
+                              context: context,
+                              initialDate: _selectedDueDate ?? DateTime.now(),
+                              firstDate: DateTime.now(),
+                              lastDate: DateTime(2100),
+                            );
+
+                            if (picked != null) {
+                              setState(() {
+                                _selectedDueDate = picked;
+                                _dateController.text = dateFormatDateTime(picked);
+                              });
+                            }
+                          },
+                        ),
+                      ],
+
+                      const SizedBox(height: 20),
 
                       // Submit button
                       ElevatedButton(
+                        onPressed: (!isTeacherRole && repClasses.isEmpty) ? null : handleSubmit,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: appState.selectedTheme == 'ytss'
-                              ? const Color(0xFFFFC700)
-                              : appState.selectedTheme == 'light'
-                                  ? const Color(0xFF0070D1)
-                                  : Colors.white,
+                          backgroundColor: getAccent(),
+                          foregroundColor: Colors.white,
                           padding: EdgeInsets.symmetric(vertical: isPhone ? 12 : 16),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        onPressed: () async => await handleSubmit(),
                         child: Text(
-                          isPublic ? "Publish" : "Add Privately",
+                          "Publish",
                           style: TextStyle(
                             fontFamily: "montserrat",
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
-                            color: appState.selectedTheme == 'dark'
-                                ? Colors.black
-                                : appState.selectedTheme == 'ytss'
-                                    ? Colors.black
-                                    : Colors.white,
+                            color: appState.selectedTheme == "light"? Colors.white : Colors.black,
                           ),
                         ),
                       ),
 
-                      const SizedBox(height: 8),
-                      if (visibilityType == "public") 
-                        Text(
-                          "Author and publish date will be recorded publicly.",
+                      const SizedBox(height: 12),
+
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(
+                          "Go back.",
                           style: TextStyle(
                             fontFamily: "montserrat",
-                            fontSize: 12,
-                            color: theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
+                            decoration: TextDecoration.underline,
+                            color: appState.selectedTheme == 'ytss'
+                                ? Colors.black
+                                : theme.textTheme.bodyMedium?.color,
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
-
-                const SizedBox(height: 16),
-
-                // Go back button
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    "Go back.",
-                    style: TextStyle(
-                      fontFamily: "montserrat",
-                      decoration: TextDecoration.underline,
-                      color: appState.selectedTheme == 'ytss'
-                          ? Colors.white
-                          : theme.textTheme.bodyMedium?.color,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
-    );
-  }
-
-  Future<void> handleSubmit() async {
-    var clazz = _selectedClass;
-    var pickedDate = _selectedDueDate;
-
-    if (_titleController.text.isEmpty ||
-        clazz == null ||
-        pickedDate == null ||
-        visibilityType == null) {
-      showSnackBar(context, "Please fill all fields.");
-      return;
-    }
-
-    if (pickedDate.isBefore(DateTime.now())) {
-      showSnackBar(context, "The due date cannot be before today.");
-      return;
-    }
-
-    bool ok = await widget.homePageState.addAnnouncement(
-      _titleController.text,
-      clazz,
-      pickedDate,
-      DateTime.now(),
-      _descriptionController.text,
-      account.uuid,
-      isPublic,
-    );
-
-    if (!mounted) return;
-
-    if (ok) {
-      Navigator.pop(context);
-      showSnackBar(
-        context,
-        isPublic
-            ? "Announcement published successfully!"
-            : "Personal announcement added.",
-      );
-    } else {
-      showSnackBar(
-        context,
-        "Failed to send data. Check your internet.",
-      );
-    }
-  }
+    ), 
+  );
+} 
 }
